@@ -8,20 +8,37 @@ import {
   Dimensions,
   SafeAreaView,
   Image,
+  TextInput,
+  ActivityIndicator,
+  Platform,
 } from 'react-native';
 import { COLORS, TYPOGRAPHY, SHADOWS } from '../theme/theme';
-import { MaterialIcons, FontAwesome5 } from '@expo/vector-icons';
+import { MaterialIcons, FontAwesome5, Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import * as Location from 'expo-location';
+
+// Dynamically import WebView for native platforms to prevent crash on web
+let WebView = null;
+if (Platform.OS !== 'web') {
+  try {
+    WebView = require('react-native-webview').WebView;
+  } catch (e) {
+    console.warn('WebView could not be loaded:', e);
+  }
+}
 
 const { width, height } = Dimensions.get('window');
 
-// 5 related dummy advertisement banners
+// Responsive dimension variables
+const TRACK_WIDTH = Math.min(width - 40, 420);
+
+// Advertisement slide banners
 const AD_SLIDES = [
   {
     id: 1,
     title: 'Upgrade to Premium',
     desc: 'Get ad-free navigation and priority voice alerts.',
-    colors: ['#6366F1', '#4F46E5'], // Indigo/Violet
+    colors: ['#6366F1', '#4F46E5'],
     icon: 'star',
     actionText: 'Go Premium',
   },
@@ -29,7 +46,7 @@ const AD_SLIDES = [
     id: 2,
     title: 'Safety First',
     desc: 'Never cross a closed gate arm. Stay safe, wait for green.',
-    colors: ['#EF4444', '#DC2626'], // Coral Red
+    colors: ['#EF4444', '#DC2626'],
     icon: 'warning',
     actionText: 'Read Safety Rules',
   },
@@ -37,7 +54,7 @@ const AD_SLIDES = [
     id: 3,
     title: 'IoT Sensor LC-22 Online',
     desc: 'New high-precision telemetry sensors added at Chromepet.',
-    colors: ['#0D9488', '#0F766E'], // Teal/Emerald
+    colors: ['#0D9488', '#0F766E'],
     icon: 'settings-input-antenna',
     actionText: 'View Details',
   },
@@ -45,7 +62,7 @@ const AD_SLIDES = [
     id: 4,
     title: 'Share Gate Status',
     desc: 'Help friends avoid level crossing delays. Share app now!',
-    colors: ['#F59E0B', '#D97706'], // Amber
+    colors: ['#F59E0B', '#D97706'],
     icon: 'share',
     actionText: 'Share App',
   },
@@ -53,7 +70,7 @@ const AD_SLIDES = [
     id: 5,
     title: 'Monsoon delays active',
     desc: 'Expect extra gate wait times during heavy rain alerts.',
-    colors: ['#2563EB', '#1D4ED8'], // Blue
+    colors: ['#2563EB', '#1D4ED8'],
     icon: 'cloud-queue',
     actionText: 'Check Alerts',
   },
@@ -61,9 +78,45 @@ const AD_SLIDES = [
 
 export default function DashboardScreen() {
   const [activeAd, setActiveAd] = useState(0);
-  const scrollViewRef = useRef(null);
+  const webViewRef = useRef(null);
 
-  // Auto-scroll logic for Step 3 ads (4-second delay)
+  // Map & Location states
+  const [locationPermission, setLocationPermission] = useState(null);
+  const [address, setAddress] = useState('Fetching location...');
+  const [coords, setCoords] = useState({ latitude: 12.9249, longitude: 80.1245 }); // Default Tambaram
+  const [mapQuery, setMapQuery] = useState('Tambaram Station');
+  const [searchVal, setSearchVal] = useState('');
+  const [loadingLocation, setLoadingLocation] = useState(true);
+
+  // Recent Locations search inputs list
+  const [recentLocations, setRecentLocations] = useState([
+    {
+      id: 1,
+      title: 'Voyage Software Technologies Private Li...',
+      subtitle: '3rd Cross Street, Phase-2, Thirumalai Nagar Anne...',
+      latitude: 12.9204,
+      longitude: 80.1198,
+      favorite: false,
+    },
+    {
+      id: 2,
+      title: 'Vijayanagaram medavakkam',
+      subtitle: '2nd Main Road, Vijayanagaram, Santhosapuram, M...',
+      latitude: 12.9095,
+      longitude: 80.1652,
+      favorite: false,
+    },
+    {
+      id: 3,
+      title: 'Tambaram Sanatorium Bus Stand',
+      subtitle: 'Unnamed Road, Subramaniam Rail Nagar, Tambar...',
+      latitude: 12.9328,
+      longitude: 80.1287,
+      favorite: false,
+    },
+  ]);
+
+  // Carousel timer loop
   useEffect(() => {
     const interval = setInterval(() => {
       setActiveAd((prev) => (prev + 1) % AD_SLIDES.length);
@@ -71,17 +124,184 @@ export default function DashboardScreen() {
     return () => clearInterval(interval);
   }, []);
 
+  // Request Location permissions on mount
+  useEffect(() => {
+    const requestLocation = async () => {
+      try {
+        setLoadingLocation(true);
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        setLocationPermission(status);
+
+        if (status === 'granted') {
+          const loc = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          });
+          const { latitude, longitude } = loc.coords;
+          
+          setCoords({ latitude, longitude });
+          setMapQuery('Your Current Location');
+
+          // Only reverse-geocode on mobile devices to prevent Expo SDK Web Geocoding warnings
+          if (Platform.OS !== 'web') {
+            const response = await Location.reverseGeocodeAsync({ latitude, longitude });
+            if (response && response.length > 0) {
+              const current = response[0];
+              const name = current.name || '';
+              const street = current.street || '';
+              const district = current.district || current.city || '';
+              const finalAddr = `${name ? name + ', ' : ''}${street ? street + ', ' : ''}${district}`;
+              setAddress(finalAddr || 'Location detected');
+            } else {
+              setAddress('Location detected');
+            }
+          } else {
+            // Web browser coordinates fallback representation
+            setAddress('Balaji Nagar, Tambaram, Chennai (Web)');
+          }
+        } else {
+          // Fallback to coordinates from user screenshot
+          setAddress('13, Roja Garden 2nd St, Balaji Nagar, Tamb... (Demo)');
+          setCoords({ latitude: 12.9204, longitude: 80.1198 });
+        }
+      } catch (err) {
+        console.warn('GPS tracking error:', err);
+        setAddress('13, Roja Garden 2nd St, Balaji Nagar, Tamb... (Demo)');
+        setCoords({ latitude: 12.9204, longitude: 80.1198 });
+      } finally {
+        setLoadingLocation(false);
+      }
+    };
+    requestLocation();
+  }, []);
+
+  // Sync coords updates to the map inside the WebView/iframe dynamically
+  useEffect(() => {
+    const payload = JSON.stringify({
+      type: 'UPDATE_COORDS',
+      lat: coords.latitude,
+      lng: coords.longitude,
+      q: mapQuery,
+    });
+
+    if (Platform.OS === 'web') {
+      if (webViewRef.current) {
+        webViewRef.current.contentWindow?.postMessage(payload, '*');
+      }
+    } else {
+      if (webViewRef.current) {
+        webViewRef.current.postMessage(payload);
+      }
+    }
+  }, [coords, mapQuery]);
+
+  // Handle location item click in bottom sheet list
+  const handleLocationSelect = (item) => {
+    setSearchVal(item.title);
+    setCoords({ latitude: item.latitude, longitude: item.longitude });
+    setMapQuery(item.title);
+  };
+
+  // Toggle favorite status
+  const toggleFavorite = (id) => {
+    setRecentLocations((prev) =>
+      prev.map((loc) => (loc.id === id ? { ...loc, favorite: !loc.favorite } : loc))
+    );
+  };
+
+  // Trigger locating check
+  const handleRecenter = async () => {
+    if (locationPermission === 'granted') {
+      try {
+        setLoadingLocation(true);
+        const loc = await Location.getCurrentPositionAsync({});
+        setCoords({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
+        setMapQuery('Your Current Location');
+      } catch (err) {
+        console.warn('Failed to recenter:', err);
+      } finally {
+        setLoadingLocation(false);
+      }
+    }
+  };
+
+  // Interactive Leaflet wrapper using official Google Maps tileset
+  const mapHtml = `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+        <style>
+          html, body, #map {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            background-color: #F8FAFC;
+          }
+          /* Custom marker glow circle matching visual layout */
+          .glow-pin {
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background-color: #10B981;
+            border: 3.5px solid #ffffff;
+            box-shadow: 0 0 12px rgba(16, 185, 129, 0.9);
+          }
+        </style>
+      </head>
+      <body>
+        <div id="map"></div>
+        <script>
+          // Initialize Map
+          const map = L.map('map', { 
+            zoomControl: false, 
+            attributionControl: false 
+          }).setView([${coords.latitude}, ${coords.longitude}], 16);
+          
+          // Load Google Maps roadmap tiles directly for high-clarity street details
+          L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+            maxZoom: 20
+          }).addTo(map);
+
+          const customIcon = L.divIcon({
+            className: 'custom-div-icon',
+            html: '<div class="glow-pin"></div>',
+            iconSize: [20, 20],
+            iconAnchor: [10, 10]
+          });
+
+          let marker = L.marker([${coords.latitude}, ${coords.longitude}], { icon: customIcon }).addTo(map);
+          marker.bindPopup("<b>" + "${mapQuery}" + "</b>").openPopup();
+          
+          // Coordinate change listener
+          window.addEventListener('message', (e) => {
+            try {
+              const data = JSON.parse(e.data);
+              if (data.type === 'UPDATE_COORDS') {
+                map.setView([data.lat, data.lng], 16);
+                marker.setLatLng([data.lat, data.lng]);
+                marker.bindPopup("<b>" + data.q + "</b>").openPopup();
+              }
+            } catch (err) {}
+          });
+        </script>
+      </body>
+    </html>
+  `;
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
         
-        {/* Step 1 & 2: Header Section (Welcome with Username + Alert on Right) */}
+        {/* Header Section (Welcome with Username + Alert on Right) */}
         <View style={styles.headerRow}>
           <View style={styles.welcomeInfo}>
             <Text style={styles.welcomeText}>Welcome,</Text>
             <Text style={styles.usernameText}>Rahul Sharma!</Text>
             
-            {/* Logo (removed white background) & Project Name Row */}
             <View style={styles.brandRow}>
               <View style={styles.logoWrapper}>
                 <Image
@@ -94,14 +314,13 @@ export default function DashboardScreen() {
             </View>
           </View>
 
-          {/* Step 2: Right Top Corner Alert or Notification */}
           <TouchableOpacity style={styles.notificationBtn} activeOpacity={0.7}>
             <MaterialIcons name="notifications-none" size={26} color="#1E293B" />
             <View style={styles.notificationBadge} />
           </TouchableOpacity>
         </View>
 
-        {/* Step 3: Auto slide with 5 advertisement images/panels */}
+        {/* Carousel slide banners */}
         <View style={styles.carouselContainer}>
           <LinearGradient
             colors={AD_SLIDES[activeAd].colors}
@@ -122,7 +341,6 @@ export default function DashboardScreen() {
               </View>
             </View>
 
-            {/* Pagination dots indicator */}
             <View style={styles.paginationDots}>
               {AD_SLIDES.map((slide, idx) => (
                 <View
@@ -137,9 +355,108 @@ export default function DashboardScreen() {
           </LinearGradient>
         </View>
 
-        {/* Spacer requested: "in between of step 3 and step 4 leave some space ill say it later" */}
-        <View style={styles.spacePlaceholder}>
-          <Text style={styles.spaceText}>[ Empty Space - Future Gate Features Screen Modules ]</Text>
+        {/* MAP & LOCATION MODULE CARD (Replacing spacePlaceholder) */}
+        <View style={styles.mapCardFrame}>
+          
+          {/* 1. Interactive map Webview container */}
+          <View style={styles.mapViewContainer}>
+            {Platform.OS === 'web' ? (
+              <iframe
+                ref={webViewRef}
+                srcDoc={mapHtml}
+                style={{ width: '100%', height: '100%', border: 'none' }}
+                title="Interactive Map"
+              />
+            ) : WebView ? (
+              <WebView
+                ref={webViewRef}
+                originWhitelist={['*']}
+                source={{ html: mapHtml }}
+                style={{ flex: 1 }}
+                javaScriptEnabled
+                domStorageEnabled
+              />
+            ) : (
+              <View style={styles.mapFallback}>
+                <MaterialIcons name="map" size={48} color="#94A3B8" />
+                <Text style={styles.mapFallbackText}>WebView package missing</Text>
+              </View>
+            )}
+          </View>
+
+          {/* 2. FLOATING ADDRESS BAR indicator (Top of map overlay) */}
+          <View style={styles.floatingAddressBar}>
+            <View style={styles.greenCircleDot} />
+            <Text style={styles.addressText} numberOfLines={1} ellipsizeMode="tail">
+              {loadingLocation ? 'Detecting current coordinates...' : address}
+            </Text>
+            {loadingLocation ? (
+              <ActivityIndicator size="small" color="#64748B" style={{ marginLeft: 6 }} />
+            ) : (
+              <TouchableOpacity onPress={handleRecenter} style={styles.gpsButton}>
+                <MaterialIcons name="my-location" size={18} color="#64748B" />
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* 3. SEARCH BOTTOM SHEET (Absolute positioned overlay at the bottom) */}
+          <View style={styles.bottomSheetCard}>
+            {/* Top Sheet handle bar line */}
+            <View style={styles.sheetHandleLine} />
+
+            {/* Search Input Box */}
+            <View style={styles.searchInputBox}>
+              <MaterialIcons name="search" size={20} color="#64748B" style={styles.searchIcon} />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search railway gates, crossings or locations..."
+                placeholderTextColor="#64748B"
+                value={searchVal}
+                onChangeText={setSearchVal}
+              />
+            </View>
+
+            {/* Recent list items */}
+            <View style={styles.recentListContainer}>
+              {recentLocations.map((item, idx) => (
+                <View 
+                  key={item.id} 
+                  style={[
+                    styles.recentItemRow,
+                    idx === recentLocations.length - 1 && { borderBottomWidth: 0 }
+                  ]}
+                >
+                  <TouchableOpacity 
+                    style={styles.recentItemTouchable}
+                    onPress={() => handleLocationSelect(item)}
+                  >
+                    <MaterialIcons name="history" size={20} color="#64748B" />
+                    <View style={styles.recentTextCol}>
+                      <Text style={styles.recentTitle} numberOfLines={1}>
+                        {item.title}
+                      </Text>
+                      <Text style={styles.recentSubtitle} numberOfLines={1}>
+                        {item.subtitle}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity 
+                    style={styles.favoriteButton} 
+                    onPress={() => toggleFavorite(item.id)}
+                  >
+                    <Feather 
+                      name="heart" 
+                      size={18} 
+                      color={item.favorite ? '#EF4444' : '#64748B'}
+                      style={item.favorite && styles.favoriteFilled} 
+                    />
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          </View>
+
         </View>
 
       </ScrollView>
@@ -150,7 +467,7 @@ export default function DashboardScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC', // Step 1 Theme: Light slate background (different from dark login)
+    backgroundColor: '#F8FAFC',
   },
   scrollContainer: {
     paddingHorizontal: 20,
@@ -194,7 +511,7 @@ const styles = StyleSheet.create({
     height: 24,
     borderRadius: 12,
     overflow: 'hidden',
-    backgroundColor: 'transparent', // No white square background
+    backgroundColor: 'transparent',
     marginRight: 8,
   },
   logo: {
@@ -204,7 +521,7 @@ const styles = StyleSheet.create({
   brandText: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#0F766E', // Fresh Teal color theme accent
+    color: '#0F766E',
   },
   notificationBtn: {
     backgroundColor: '#FFF',
@@ -292,24 +609,163 @@ const styles = StyleSheet.create({
     width: 5,
     backgroundColor: 'rgba(255,255,255,0.4)',
   },
-  // Spacing requested: "leave some space in between step 3 and step 4"
-  spacePlaceholder: {
+
+  /* MAP MODULE CARD STYLING */
+  mapCardFrame: {
     width: '100%',
-    height: height * 0.44, // Generous empty space placeholder
-    borderRadius: 16,
-    borderStyle: 'dashed',
-    borderWidth: 2,
-    borderColor: '#CBD5E1',
+    height: 540,
+    borderRadius: 24,
+    overflow: 'hidden',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    position: 'relative',
+    marginBottom: 16,
+    ...SHADOWS.lg,
+  },
+  mapViewContainer: {
+    width: '100%',
+    height: '100%',
+    zIndex: 1,
+  },
+  mapFallback: {
+    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: '#F1F5F9',
-    marginTop: 10,
   },
-  spaceText: {
-    color: '#94A3B8',
+  mapFallbackText: {
+    marginTop: 10,
     fontSize: 12,
+    color: '#64748B',
+    fontWeight: '600',
+  },
+
+  /* FLOATING ADDRESS BAR PILL */
+  floatingAddressBar: {
+    position: 'absolute',
+    top: 16,
+    left: 16,
+    right: 16,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    zIndex: 10,
+    ...SHADOWS.md,
+  },
+  greenCircleDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#10B981',
+    marginRight: 10,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.8,
+    shadowRadius: 3,
+  },
+  addressText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  gpsButton: {
+    padding: 6,
+  },
+
+  /* BOTTOM SHEET OVERLAY CARD */
+  bottomSheetCard: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingBottom: 14,
+    zIndex: 10,
+    borderTopWidth: 1.2,
+    borderTopColor: '#F1F5F9',
+    ...SHADOWS.lg,
+  },
+  sheetHandleLine: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#E2E8F0',
+    alignSelf: 'center',
+    marginVertical: 10,
+  },
+  searchInputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 24,
+    height: 46,
+    marginHorizontal: 16,
+    paddingHorizontal: 14,
+    marginBottom: 8,
+  },
+  searchIcon: {
+    marginRight: 10,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14.5,
     fontWeight: 'bold',
-    textAlign: 'center',
-    paddingHorizontal: 20,
+    color: '#0F172A',
+    height: '100%',
+  },
+  recentListContainer: {
+    marginHorizontal: 16,
+    marginTop: 4,
+  },
+  recentItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    borderStyle: 'dashed',
+  },
+  recentItemTouchable: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  recentTextCol: {
+    flex: 1,
+    marginLeft: 12,
+    marginRight: 10,
+  },
+  recentTitle: {
+    fontSize: 13.5,
+    fontWeight: 'bold',
+    color: '#0F172A',
+  },
+  recentSubtitle: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 1.5,
+  },
+  favoriteButton: {
+    padding: 8,
+  },
+  favoriteFilled: {
+    shadowColor: '#EF4444',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.4,
+    shadowRadius: 3,
   },
 });

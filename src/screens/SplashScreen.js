@@ -2,6 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import { StyleSheet, View, Image, Text, Animated, Dimensions } from 'react-native';
 import { COLORS, TYPOGRAPHY } from '../theme/theme';
 import { useNavigation } from '../navigation/NavigationContext';
+import { cookieManager } from '../utils/cookieManager';
+import apiClient from '../services/api';
 
 const { width } = Dimensions.get('window');
 
@@ -42,10 +44,30 @@ export default function SplashScreen() {
           useNativeDriver: true,
         }),
       ]).start(() => {
-        // Wait and then navigate to Onboarding
-        const timer = setTimeout(() => {
+        // Check session and automatically log in if valid token is found
+        const checkSessionAndNavigate = async () => {
+          try {
+            const token = await cookieManager.getCookie('session_token');
+            if (token) {
+              const response = await apiClient.get('/api/auth/validate-token', {
+                headers: { Authorization: `Bearer ${token}` }
+              });
+              if (response.data && response.data.valid) {
+                navigate('MAIN');
+                return;
+              }
+            }
+          } catch (e) {
+            console.log('SplashScreen: Session auto-login check failed:', e);
+            await cookieManager.clearCookie('session_token');
+          }
+          // Default fallback to onboarding/login
           navigate('ONBOARDING');
-        }, 1800);
+        };
+
+        const timer = setTimeout(() => {
+          checkSessionAndNavigate();
+        }, 1200);
         return () => clearTimeout(timer);
       });
     });

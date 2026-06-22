@@ -13,6 +13,7 @@ import {
 import { COLORS, TYPOGRAPHY, SHADOWS } from '../theme/theme';
 import { useNavigation } from '../navigation/NavigationContext';
 import { MaterialIcons, FontAwesome5, Feather } from '@expo/vector-icons';
+import { cookieManager } from '../utils/cookieManager';
 
 export default function ProfileScreen() {
   const { reset } = useNavigation();
@@ -40,7 +41,8 @@ export default function ProfileScreen() {
     Alert.alert('Profile Saved', 'Your profile details have been successfully updated.');
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await cookieManager.clearCookie('session_token');
     reset('LOGIN');
   };
 

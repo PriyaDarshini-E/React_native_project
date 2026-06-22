@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   View,
@@ -10,12 +10,16 @@ import {
   Platform,
   ScrollView,
   Dimensions,
+  Animated,
+  ActivityIndicator,
   Image,
 } from 'react-native';
 import { COLORS, TYPOGRAPHY, SHADOWS } from '../theme/theme';
 import { useNavigation } from '../navigation/NavigationContext';
 import { MaterialIcons, FontAwesome5, Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import apiClient from '../services/api';
+import { cookieManager } from '../utils/cookieManager';
 
 const { width, height } = Dimensions.get('window');
 const isSmallScreen = width < 375;
@@ -23,28 +27,274 @@ const logoSize = Math.min(width * 0.28, 110);
 
 export default function LoginScreen() {
   const { navigate } = useNavigation();
-  
-  // Step 3: Initialize with dummy data
-  const [email, setEmail] = useState('demo@traingateview.com');
-  const [password, setPassword] = useState('password123');
-  const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
 
-  // Step 4: Focus tracking state for inputs
-  const [isEmailFocused, setIsEmailFocused] = useState(false);
-  const [isPasswordFocused, setIsPasswordFocused] = useState(false);
+  // Primary states
+  const [loginInput, setLoginInput] = useState('');
+  const [inputType, setInputType] = useState('unknown'); // 'email', 'mobile', or 'unknown'
+  const [otp, setOtp] = useState(['', '', '', '', '', '']);
+  const [otpSent, setOtpSent] = useState(false);
+  const [countdown, setCountdown] = useState(0);
 
-  const handleLogin = () => {
-    navigate('MAIN');
+  // Status & Loading states
+  const [loading, setLoading] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [isInputFocused, setIsInputFocused] = useState(false);
+  const [focusedOtpIdx, setFocusedOtpIdx] = useState(-1);
+
+  // Animation values
+  const otpAnim = useRef(new Animated.Value(0)).current;
+  const logoScale = useRef(new Animated.Value(1)).current;
+
+  // Refs for 6 OTP boxes
+  const otpRefs = useRef([]);
+
+  // Auto-detect input type in real time
+  useEffect(() => {
+    const clean = loginInput.trim();
+    if (!clean) {
+      setInputType('unknown');
+      return;
+    }
+
+    // Email check: letters, @, dots
+    if (/[a-zA-Z]/.test(clean) || clean.includes('@')) {
+      setInputType('email');
+    } else {
+      // Mobile check: starts with +, numbers, dashes, spaces
+      const numbersOnly = clean.replace(/\D/g, '');
+      if (numbersOnly.length > 0) {
+        setInputType('mobile');
+      } else {
+        setInputType('unknown');
+      }
+    }
+  }, [loginInput]);
+
+  // Handle countdown timer
+  useEffect(() => {
+    let timer = null;
+    if (otpSent && countdown > 0) {
+      timer = setInterval(() => {
+        setCountdown((prev) => prev - 1);
+      }, 1000);
+    } else if (countdown === 0 && timer) {
+      clearInterval(timer);
+    }
+    return () => clearInterval(timer);
+  }, [otpSent, countdown]);
+
+  // Check for existing valid session on mount
+  useEffect(() => {
+    const checkExistingSession = async () => {
+      try {
+        const token = await cookieManager.getCookie('session_token');
+        if (token) {
+          setLoading(true);
+          // Optional API check to confirm validity
+          const response = await apiClient.get('/api/auth/validate-token', {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (response.data && response.data.valid) {
+            navigate('MAIN');
+          }
+        }
+      } catch (err) {
+        console.log('Session validation failed, user must log in again.');
+        await cookieManager.clearCookie('session_token');
+      } finally {
+        setLoading(false);
+      }
+    };
+    checkExistingSession();
+  }, []);
+
+  // Validation functions
+  const validateEmail = (email) => {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   };
+
+  const validateMobile = (mobile) => {
+    // Strip non-digit characters to count length
+    const digits = mobile.replace(/\D/g, '');
+    return digits.length >= 10 && digits.length <= 15;
+  };
+
+  // Handler for sending OTP
+  const handleSendOtp = async () => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    const inputClean = loginInput.trim();
+
+    if (!inputClean) {
+      setErrorMsg('Please enter an Email Address or Mobile Number.');
+      return;
+    }
+
+    if (inputType === 'email' && !validateEmail(inputClean)) {
+      setErrorMsg('Please enter a valid email address format.');
+      return;
+    }
+
+    if (inputType === 'mobile' && !validateMobile(inputClean)) {
+      setErrorMsg('Please enter a valid mobile number (10-15 digits).');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      // Trigger scaling animation on brand logo
+      Animated.sequence([
+        Animated.timing(logoScale, { toValue: 0.9, duration: 150, useNativeDriver: true }),
+        Animated.spring(logoScale, { toValue: 1, friction: 3, useNativeDriver: true }),
+      ]).start();
+
+      const response = await apiClient.post('/api/auth/send-otp', {
+        input: inputClean,
+        type: inputType,
+      });
+
+      if (response.data.success) {
+        setOtpSent(true);
+        setCountdown(60);
+        
+        // Reveal testing OTP for seamless frontend interaction
+        const demoOtp = response.data.testOtp;
+        setSuccessMsg(`OTP sent! For testing, use code: ${demoOtp}`);
+
+        // Smoothly animate in the OTP section
+        Animated.spring(otpAnim, {
+          toValue: 1,
+          friction: 6,
+          tension: 40,
+          useNativeDriver: true,
+        }).start(() => {
+          // Focus the first OTP box
+          if (otpRefs.current[0]) {
+            otpRefs.current[0].focus();
+          }
+        });
+      }
+    } catch (err) {
+      const serverMsg = err.response?.data?.message || 'Network issue encountered. Check your connection.';
+      setErrorMsg(serverMsg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Handler for individual OTP digit input
+  const handleOtpChange = (text, index) => {
+    const cleaned = text.replace(/[^0-9]/g, '');
+    const newOtp = [...otp];
+    newOtp[index] = cleaned;
+    setOtp(newOtp);
+
+    // If entered a digit, move focus forward
+    if (cleaned !== '' && index < 5) {
+      if (otpRefs.current[index + 1]) {
+        otpRefs.current[index + 1].focus();
+      }
+    }
+  };
+
+  // Backspace navigation handler
+  const handleOtpKeyPress = (e, index) => {
+    if (e.nativeEvent.key === 'Backspace') {
+      if (otp[index] === '' && index > 0) {
+        const newOtp = [...otp];
+        newOtp[index - 1] = '';
+        setOtp(newOtp);
+        if (otpRefs.current[index - 1]) {
+          otpRefs.current[index - 1].focus();
+        }
+      }
+    }
+  };
+
+  // Handler for verifying OTP
+  const handleVerifyOtp = async () => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    const fullOtp = otp.join('');
+
+    if (fullOtp.length < 6) {
+      setErrorMsg('Please enter the full 6-digit OTP.');
+      return;
+    }
+
+    try {
+      setVerifying(true);
+      const response = await apiClient.post('/api/auth/verify-otp', {
+        input: loginInput.trim(),
+        otp: fullOtp,
+      });
+
+      if (response.data.success) {
+        setSuccessMsg('Verification successful! Access granted.');
+        
+        // Save secure token for 7 days
+        const { token } = response.data;
+        await cookieManager.setCookie('session_token', token, 7);
+
+        // Redirect after a brief delay for user feedback
+        setTimeout(() => {
+          navigate('MAIN');
+        }, 1200);
+      }
+    } catch (err) {
+      const serverMsg = err.response?.data?.message || 'Invalid OTP code. Please try again.';
+      setErrorMsg(serverMsg);
+      // Highlight boxes red and clear
+      setOtp(['', '', '', '', '', '']);
+      if (otpRefs.current[0]) {
+        otpRefs.current[0].focus();
+      }
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      setLoading(true);
+      // Simulate Google login delay
+      await new Promise(resolve => setTimeout(resolve, 800));
+      const mockToken = `jwt-gateview-token-google-${Math.random().toString(36).substr(2)}`;
+      
+      // Save secure cookie for 7 days
+      await cookieManager.setCookie('session_token', mockToken, 7);
+      setSuccessMsg('Signed in with Google successfully!');
+      
+      setTimeout(() => {
+        navigate('MAIN');
+      }, 1000);
+    } catch (err) {
+      setErrorMsg('Failed to sign in with Google.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Interpolated animation styles
+  const otpTranslateY = otpAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [30, 0],
+  });
+  const otpScale = otpAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.93, 1],
+  });
 
   return (
     <LinearGradient
-      // Step 1: Lighter background colors (rich deep indigo/purple space gradient)
       colors={['#0C0E24', '#191742', '#100E30']}
       style={styles.container}
     >
-      {/* Enhanced background glow spots */}
+      {/* Visual background glows */}
       <View style={[styles.glowCircle, styles.glowTopLeft]} />
       <View style={[styles.glowCircle, styles.glowBottomRight]} />
 
@@ -58,23 +308,21 @@ export default function LoginScreen() {
             showsVerticalScrollIndicator={false}
             bounces={false}
           >
-            {/* Header Section */}
+            {/* Brand Header */}
             <View style={styles.brandContainer}>
-              <View style={styles.logoOutline}>
+              <Animated.View style={[styles.logoOutline, { transform: [{ scale: logoScale }] }]}>
                 <Image
                   source={require('../../assets/logo.jpg')}
                   style={styles.logo}
                   resizeMode="cover"
                 />
-              </View>
+              </Animated.View>
               
-              {/* Brand Title: TrainGateView (Capitalised T, G, V) */}
               <View style={styles.titleRow}>
                 <Text style={styles.titleWhite}>TrainGate</Text>
                 <Text style={styles.titleBlue}>View</Text>
               </View>
 
-              {/* Indicator bar: — • — */}
               <View style={styles.indicatorContainer}>
                 <View style={styles.indicatorLine} />
                 <View style={styles.indicatorDot} />
@@ -86,119 +334,184 @@ export default function LoginScreen() {
               </Text>
             </View>
 
-            {/* Login Glowing Glass Card */}
+            {/* Glowing Glass Card */}
             <View style={styles.glassCard}>
-              {/* Step 2: Welcoming title centered */}
               <Text style={styles.welcomeTitle}>Welcome Back!</Text>
-              <Text style={styles.welcomeSubtitle}>Sign in to continue your journey</Text>
+              <Text style={styles.welcomeSubtitle}>Sign in securely via OTP authentication</Text>
 
-              {/* Email Input */}
+              {/* Status Alert Panels */}
+              {errorMsg ? (
+                <View style={styles.alertError}>
+                  <Feather name="alert-circle" size={16} color={COLORS.accent} />
+                  <Text style={styles.alertErrorText}>{errorMsg}</Text>
+                </View>
+              ) : null}
+
+              {successMsg ? (
+                <View style={styles.alertSuccess}>
+                  <Feather name="check-circle" size={16} color={COLORS.success} />
+                  <Text style={styles.alertSuccessText}>{successMsg}</Text>
+                </View>
+              ) : null}
+
+              {/* Identifier Input (Email / Phone) */}
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Email Address</Text>
-                {/* Step 4: Border type changes dynamically on focus */}
+                <Text style={styles.inputLabel}>Mobile Number or Email Address</Text>
                 <View 
                   style={[
                     styles.inputBox, 
-                    isEmailFocused && styles.inputBoxFocused
+                    isInputFocused && styles.inputBoxFocused,
+                    otpSent && styles.inputBoxDisabled
                   ]}
                 >
-                  <Feather 
-                    name="mail" 
-                    size={18} 
-                    color={isEmailFocused ? '#818CF8' : '#6366F1'} 
-                    style={styles.inputIcon} 
-                  />
+                  {/* Dynamic icon depending on input match */}
+                  {inputType === 'email' ? (
+                    <Feather name="mail" size={18} color="#818CF8" style={styles.inputIcon} />
+                  ) : inputType === 'mobile' ? (
+                    <Feather name="phone" size={18} color="#818CF8" style={styles.inputIcon} />
+                  ) : (
+                    <Feather name="user" size={18} color="#6366F1" style={styles.inputIcon} />
+                  )}
+                  
                   <TextInput
-                    style={styles.textInput}
-                    placeholder="youremail@example.com"
+                    style={[styles.textInput, otpSent && { color: 'rgba(255, 255, 255, 0.4)' }]}
+                    placeholder="Enter email or 10-digit mobile"
                     placeholderTextColor="rgba(255, 255, 255, 0.25)"
-                    value={email}
-                    onChangeText={setEmail}
-                    keyboardType="email-address"
+                    value={loginInput}
+                    onChangeText={(text) => {
+                      if (!otpSent) setLoginInput(text);
+                    }}
+                    keyboardType={inputType === 'mobile' ? 'phone-pad' : 'email-address'}
                     autoCapitalize="none"
-                    onFocus={() => setIsEmailFocused(true)}
-                    onBlur={() => setIsEmailFocused(false)}
+                    autoCorrect={false}
+                    editable={!otpSent}
+                    onFocus={() => setIsInputFocused(true)}
+                    onBlur={() => setIsInputFocused(false)}
                   />
+
+                  {otpSent && (
+                    <TouchableOpacity 
+                      style={styles.editBtn} 
+                      onPress={() => {
+                        setOtpSent(false);
+                        setOtp(['', '', '', '', '', '']);
+                        otpAnim.setValue(0);
+                        setErrorMsg('');
+                        setSuccessMsg('');
+                      }}
+                    >
+                      <Feather name="edit-2" size={14} color="#818CF8" />
+                    </TouchableOpacity>
+                  )}
                 </View>
               </View>
 
-              {/* Password Input */}
-              <View style={styles.inputGroup}>
-                <View style={styles.passwordLabelRow}>
-                  <Text style={styles.inputLabel}>Password</Text>
-                  <TouchableOpacity>
-                    <Text style={styles.forgotText}>Forgot Password?</Text>
-                  </TouchableOpacity>
-                </View>
-                {/* Step 4: Border type changes dynamically on focus */}
-                <View 
-                  style={[
-                    styles.inputBox, 
-                    isPasswordFocused && styles.inputBoxFocused
-                  ]}
+              {/* Action Button: Send OTP */}
+              {!otpSent && (
+                <TouchableOpacity
+                  style={styles.submitBtnContainer}
+                  activeOpacity={0.85}
+                  onPress={handleSendOtp}
+                  disabled={loading}
                 >
-                  <Feather 
-                    name="lock" 
-                    size={18} 
-                    color={isPasswordFocused ? '#818CF8' : '#6366F1'} 
-                    style={styles.inputIcon} 
-                  />
-                  <TextInput
-                    style={styles.textInput}
-                    placeholder="•••••••••"
-                    placeholderTextColor="rgba(255, 255, 255, 0.25)"
-                    secureTextEntry={!showPassword}
-                    value={password}
-                    onChangeText={setPassword}
-                    autoCapitalize="none"
-                    onFocus={() => setIsPasswordFocused(true)}
-                    onBlur={() => setIsPasswordFocused(false)}
-                  />
-                  <TouchableOpacity
-                    style={styles.eyeIcon}
-                    onPress={() => setShowPassword(!showPassword)}
+                  <LinearGradient
+                    colors={['#7C3AED', '#3B82F6']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.submitGradient}
                   >
-                    <Feather
-                      name={showPassword ? 'eye' : 'eye-off'}
-                      size={18}
-                      color="rgba(255, 255, 255, 0.35)"
-                    />
-                  </TouchableOpacity>
-                </View>
-              </View>
+                    {loading ? (
+                      <ActivityIndicator color="#fff" size="small" />
+                    ) : (
+                      <View style={styles.submitBtnContent}>
+                        <Text style={styles.submitBtnText}>Send OTP</Text>
+                        <Feather name="send" size={16} color="#fff" style={styles.arrowIcon} />
+                      </View>
+                    )}
+                  </LinearGradient>
+                </TouchableOpacity>
+              )}
 
-              {/* Remember Me checkbox */}
-              <TouchableOpacity
-                style={styles.checkboxContainer}
-                activeOpacity={0.8}
-                onPress={() => setRememberMe(!rememberMe)}
-              >
-                <View style={[styles.checkboxSquare, rememberMe && styles.checkboxSquareChecked]}>
-                  {rememberMe && <Feather name="check" size={12} color="#fff" />}
-                </View>
-                <Text style={styles.checkboxLabel}>Remember me</Text>
-              </TouchableOpacity>
-
-              {/* Sign In button with gradient */}
-              <TouchableOpacity
-                style={styles.submitBtnContainer}
-                activeOpacity={0.85}
-                onPress={handleLogin}
-              >
-                <LinearGradient
-                  colors={['#7C3AED', '#3B82F6']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.submitGradient}
+              {/* Interactive OTP Box Panel (revealed on OTP sent) */}
+              {otpSent && (
+                <Animated.View
+                  style={[
+                    styles.otpContainer,
+                    {
+                      opacity: otpAnim,
+                      transform: [{ translateY: otpTranslateY }, { scale: otpScale }],
+                    },
+                  ]}
                 >
-                  <View style={styles.submitBtnContent}>
-                    <Text style={styles.submitBtnText}>Sign In</Text>
-                    <Feather name="arrow-right" size={18} color="#fff" style={styles.arrowIcon} />
+                  <Text style={styles.inputLabel}>Enter 6-Digit OTP</Text>
+                  
+                  {/* The 6 modern OTP input boxes */}
+                  <View style={styles.otpBoxesRow}>
+                    {otp.map((digit, idx) => (
+                      <TextInput
+                        key={idx}
+                        ref={(el) => (otpRefs.current[idx] = el)}
+                        style={[
+                          styles.otpBox,
+                          focusedOtpIdx === idx && styles.otpBoxFocused,
+                        ]}
+                        value={digit}
+                        onChangeText={(text) => handleOtpChange(text, idx)}
+                        onKeyPress={(e) => handleOtpKeyPress(e, idx)}
+                        keyboardType="number-pad"
+                        maxLength={1}
+                        selectTextOnFocus
+                        onFocus={() => setFocusedOtpIdx(idx)}
+                        onBlur={() => setFocusedOtpIdx(-1)}
+                      />
+                    ))}
                   </View>
-                </LinearGradient>
-              </TouchableOpacity>
 
-              {/* OR separator */}
+                  {/* Verification Actions */}
+                  <TouchableOpacity
+                    style={styles.submitBtnContainer}
+                    activeOpacity={0.85}
+                    onPress={handleVerifyOtp}
+                    disabled={verifying}
+                  >
+                    <LinearGradient
+                      colors={['#10B981', '#059669']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 0 }}
+                      style={styles.submitGradient}
+                    >
+                      {verifying ? (
+                        <ActivityIndicator color="#fff" size="small" />
+                      ) : (
+                        <View style={styles.submitBtnContent}>
+                          <Text style={styles.submitBtnText}>Verify OTP</Text>
+                          <Feather name="check" size={16} color="#fff" style={styles.arrowIcon} />
+                        </View>
+                      )}
+                    </LinearGradient>
+                  </TouchableOpacity>
+
+                  {/* Countdown Timer and Resend option */}
+                  <View style={styles.timerRow}>
+                    {countdown > 0 ? (
+                      <Text style={styles.timerText}>
+                        Resend code in <Text style={styles.timerSec}>{countdown}s</Text>
+                      </Text>
+                    ) : (
+                      <TouchableOpacity 
+                        onPress={handleSendOtp}
+                        style={styles.resendBtn}
+                        disabled={loading}
+                      >
+                        <Text style={styles.resendText}>Resend OTP</Text>
+                        <Feather name="refresh-cw" size={12} color="#818CF8" style={{ marginLeft: 4 }} />
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </Animated.View>
+              )}
+
+              {/* Visual Divider separator */}
               <View style={styles.orContainer}>
                 <View style={styles.orLine} />
                 <Text style={styles.orText}>OR</Text>
@@ -206,7 +519,12 @@ export default function LoginScreen() {
               </View>
 
               {/* Google login option */}
-              <TouchableOpacity style={styles.googleBtn} activeOpacity={0.85} onPress={handleLogin}>
+              <TouchableOpacity 
+                style={styles.googleBtn} 
+                activeOpacity={0.85} 
+                onPress={handleGoogleLogin}
+                disabled={loading || verifying}
+              >
                 <Image
                   source={{ uri: 'https://upload.wikimedia.org/wikipedia/commons/c/c1/Google_%22G%22_logo.svg' }}
                   style={styles.googleIcon}
@@ -215,7 +533,7 @@ export default function LoginScreen() {
                 <Text style={styles.googleBtnText}>Continue with Google</Text>
               </TouchableOpacity>
 
-              {/* Sign up prompt footer */}
+              {/* Sign up link prompt footer */}
               <View style={styles.signupPromptRow}>
                 <Text style={styles.signupPromptText}>Don't have an account? </Text>
                 <TouchableOpacity onPress={() => navigate('REGISTER')}>
@@ -317,25 +635,21 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     fontWeight: '500',
   },
-  // Step 2: Glowing glass card container with violet border and outer shadow glow
   glassCard: {
     backgroundColor: 'rgba(16, 14, 34, 0.72)',
     borderRadius: 24,
     borderWidth: 1.5,
-    borderColor: 'rgba(91, 76, 245, 0.35)', // Glowing violet border
+    borderColor: 'rgba(91, 76, 245, 0.35)', 
     width: '100%',
     maxWidth: 450,
     paddingHorizontal: isSmallScreen ? 18 : 24,
     paddingVertical: isSmallScreen ? 24 : 28,
-    // Outer shadow glow (matching iOS/Web shadow style)
     shadowColor: '#5B4CF5',
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.38,
     shadowRadius: 18,
-    // Elevation for Android
     elevation: 8,
   },
-  // Step 2: Centered titles
   welcomeTitle: {
     fontSize: 20,
     fontWeight: 'bold',
@@ -349,27 +663,49 @@ const styles = StyleSheet.create({
     marginBottom: 20,
     textAlign: 'center',
   },
+  alertError: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 18,
+    borderWidth: 1.2,
+    borderColor: 'rgba(239, 68, 68, 0.25)',
+  },
+  alertErrorText: {
+    color: COLORS.accent,
+    marginLeft: 8,
+    fontSize: 12.5,
+    fontWeight: '500',
+    flex: 1,
+  },
+  alertSuccess: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 18,
+    borderWidth: 1.2,
+    borderColor: 'rgba(16, 185, 129, 0.25)',
+  },
+  alertSuccessText: {
+    color: COLORS.success,
+    marginLeft: 8,
+    fontSize: 12.5,
+    fontWeight: '500',
+    flex: 1,
+  },
   inputGroup: {
     marginBottom: 16,
-  },
-  passwordLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    width: '100%',
   },
   inputLabel: {
     fontSize: 12,
     fontWeight: '600',
     color: '#94A3B8',
-    marginBottom: 6,
+    marginBottom: 8,
   },
-  forgotText: {
-    fontSize: 11,
-    color: '#5B4CF5',
-    fontWeight: '500',
-  },
-  // Step 4: Basic input box layout
   inputBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -379,17 +715,18 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     height: 48,
     paddingHorizontal: 12,
-    transition: 'border-color 0.2s, box-shadow 0.2s', // Web transitions compatibility
   },
-  // Step 4: Focused input box glowing style
   inputBoxFocused: {
-    borderColor: '#818CF8', // Bright glowing indigo border
+    borderColor: '#818CF8',
     backgroundColor: 'rgba(129, 140, 248, 0.03)',
-    // Optional glow style
     shadowColor: '#818CF8',
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.25,
     shadowRadius: 6,
+  },
+  inputBoxDisabled: {
+    backgroundColor: 'rgba(255, 255, 255, 0.01)',
+    borderColor: 'rgba(255, 255, 255, 0.05)',
   },
   inputIcon: {
     marginRight: 10,
@@ -400,38 +737,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
     height: '100%',
   },
-  eyeIcon: {
-    padding: 6,
-  },
-  checkboxContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  checkboxSquare: {
-    width: 16,
-    height: 16,
-    borderRadius: 4,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.3)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 8,
-  },
-  checkboxSquareChecked: {
-    borderColor: '#5B4CF5',
-    backgroundColor: '#5B4CF5',
-  },
-  checkboxLabel: {
-    fontSize: 12,
-    color: '#94A3B8',
+  editBtn: {
+    padding: 8,
   },
   submitBtnContainer: {
     width: '100%',
     height: 50,
     borderRadius: 12,
     overflow: 'hidden',
-    marginBottom: 18,
+    marginVertical: 14,
     ...SHADOWS.md,
   },
   submitGradient: {
@@ -451,10 +765,64 @@ const styles = StyleSheet.create({
   arrowIcon: {
     marginLeft: 8,
   },
+  otpContainer: {
+    width: '100%',
+    marginTop: 6,
+  },
+  otpBoxesRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginVertical: 14,
+    width: '100%',
+  },
+  otpBox: {
+    width: (width - 48 - 48 - 40) / 6, // Adaptive to card boundaries
+    maxWidth: 46,
+    height: 52,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    color: '#fff',
+    fontSize: 20,
+    fontWeight: 'bold',
+    textAlign: 'center',
+  },
+  otpBoxFocused: {
+    borderColor: '#818CF8',
+    backgroundColor: 'rgba(129, 140, 248, 0.06)',
+    shadowColor: '#818CF8',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+  },
+  timerRow: {
+    alignItems: 'center',
+    marginTop: 4,
+    marginBottom: 8,
+  },
+  timerText: {
+    fontSize: 13,
+    color: '#64748B',
+  },
+  timerSec: {
+    fontWeight: 'bold',
+    color: '#818CF8',
+  },
+  resendBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 6,
+  },
+  resendText: {
+    fontSize: 13,
+    color: '#818CF8',
+    fontWeight: 'bold',
+  },
   orContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: 14,
+    marginVertical: 18,
   },
   orLine: {
     flex: 1,
@@ -476,6 +844,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.12)',
     borderRadius: 12,
     height: 48,
+    width: '100%',
     marginBottom: 18,
   },
   googleIcon: {

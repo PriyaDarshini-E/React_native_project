@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   View,
@@ -8,12 +8,21 @@ import {
   Dimensions,
   SafeAreaView,
   ScrollView,
+  PanResponder,
+  Animated,
 } from 'react-native';
 import { COLORS, TYPOGRAPHY, SHADOWS } from '../theme/theme';
 import { useNavigation } from '../navigation/NavigationContext';
 import { MaterialIcons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 
 const { width, height } = Dimensions.get('window');
+
+// Swipe track layout configuration
+const TRACK_WIDTH = Math.min(width - 48, 400);
+const KNOB_SIZE = 46;
+const TRACK_PADDING = 4;
+const MAX_TRANSLATE = TRACK_WIDTH - KNOB_SIZE - TRACK_PADDING * 2;
 
 // Adaptive dimensions based on screen width
 const isSmallScreen = width < 375;
@@ -46,6 +55,87 @@ const FEATURES = [
 export default function WelcomeScreen() {
   const { navigate } = useNavigation();
   const [activeFeature, setActiveFeature] = useState(0);
+
+  // Swipe to login gesture state
+  const pan = useRef(new Animated.Value(0)).current;
+  const [isCompleted, setIsCompleted] = useState(false);
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  // Pulse animation loop for resting chevron indicator
+  useEffect(() => {
+    const pulse = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.15, duration: 800, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 800, useNativeDriver: true }),
+      ])
+    );
+    pulse.start();
+    return () => pulse.stop();
+  }, []);
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {},
+      onPanResponderMove: (e, gestureState) => {
+        // Lock X translation between 0 and MAX_TRANSLATE limit
+        const nextX = Math.min(Math.max(0, gestureState.dx), MAX_TRANSLATE);
+        pan.setValue(nextX);
+      },
+      onPanResponderRelease: (e, gestureState) => {
+        if (gestureState.dx >= MAX_TRANSLATE * 0.85) {
+          // Success: Complete swipe and navigate
+          Animated.timing(pan, {
+            toValue: MAX_TRANSLATE,
+            duration: 150,
+            useNativeDriver: true,
+          }).start(() => {
+            setIsCompleted(true);
+            navigate('LOGIN');
+            
+            // Return to start after navigation is triggered to allow seamless back-navigation
+            setTimeout(() => {
+              Animated.timing(pan, {
+                toValue: 0,
+                duration: 200,
+                useNativeDriver: true,
+              }).start(() => {
+                setIsCompleted(false);
+              });
+            }, 600);
+          });
+        } else {
+          // Snap back to start
+          Animated.spring(pan, {
+            toValue: 0,
+            friction: 5,
+            tension: 40,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+    })
+  ).current;
+
+  // Interpolated animation styles
+  const progressScaleX = pan.interpolate({
+    inputRange: [0, MAX_TRANSLATE],
+    outputRange: [0.01, 1],
+    extrapolate: 'clamp',
+  });
+
+  const textOpacity = pan.interpolate({
+    inputRange: [0, MAX_TRANSLATE / 2, MAX_TRANSLATE],
+    outputRange: [1, 0.4, 0],
+    extrapolate: 'clamp',
+  });
+
+  const knobRotate = pan.interpolate({
+    inputRange: [0, MAX_TRANSLATE],
+    outputRange: ['0deg', '360deg'],
+    extrapolate: 'clamp',
+  });
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -126,16 +216,63 @@ export default function WelcomeScreen() {
           </View>
         </View>
 
-        {/* Step 2 Continued: Login button at bottom */}
+        {/* Step 2 Continued: Swipe to Login button at bottom */}
         <View style={styles.footerContainer}>
-          <TouchableOpacity 
-            style={styles.loginBtn} 
-            onPress={() => navigate('LOGIN')}
-            activeOpacity={0.85}
-          >
-            <MaterialIcons name="login" size={18} color="#fff" style={{ marginRight: 8 }} />
-            <Text style={styles.loginBtnText}>Log In to Account</Text>
-          </TouchableOpacity>
+          <View style={styles.swipeTrack}>
+            {/* Animated colorful progress background underlay */}
+            <Animated.View 
+              style={[
+                styles.swipeProgress, 
+                {
+                  transform: [
+                    { translateX: -TRACK_WIDTH / 2 },
+                    { scaleX: progressScaleX },
+                    { translateX: TRACK_WIDTH / 2 }
+                  ]
+                }
+              ]}
+            >
+              <LinearGradient
+                colors={['#7C3AED', '#3B82F6', '#10B981']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={StyleSheet.absoluteFillObject}
+              />
+            </Animated.View>
+
+            {/* Glowing instructional swipe text */}
+            <Animated.Text 
+              pointerEvents="none" 
+              style={[styles.swipeText, { opacity: textOpacity }]}
+            >
+              Swipe to Log In
+            </Animated.Text>
+
+            {/* Drag thumb button */}
+            <Animated.View
+              style={[
+                styles.swipeKnob,
+                {
+                  transform: [
+                    { translateX: pan },
+                    { rotate: knobRotate }
+                  ]
+                }
+              ]}
+              {...panResponder.panHandlers}
+            >
+              <LinearGradient
+                colors={['#3B82F6', '#7C3AED']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.knobGradient}
+              >
+                <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
+                  <MaterialIcons name="chevron-right" size={24} color="#fff" />
+                </Animated.View>
+              </LinearGradient>
+            </Animated.View>
+          </View>
           
           <Text style={styles.versionLabel}>Version 1.0.0 • Mobile UI Shell</Text>
         </View>
@@ -290,21 +427,51 @@ const styles = StyleSheet.create({
     maxWidth: 450,
     alignItems: 'center',
   },
-  loginBtn: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.primary,
-    height: 50,
-    width: '100%',
-    borderRadius: 12,
+  swipeTrack: {
+    width: TRACK_WIDTH,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(22, 31, 48, 0.7)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(91, 76, 245, 0.35)',
     justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 12,
+    paddingHorizontal: TRACK_PADDING,
+    overflow: 'hidden',
+    position: 'relative',
+    marginBottom: 14,
     ...SHADOWS.md,
   },
-  loginBtnText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 15,
+  swipeProgress: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: TRACK_WIDTH,
+    borderRadius: 28,
+  },
+  swipeText: {
+    color: '#E2E8F0',
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    textTransform: 'uppercase',
+    textAlign: 'center',
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: 1,
+  },
+  swipeKnob: {
+    width: KNOB_SIZE,
+    height: KNOB_SIZE,
+    borderRadius: KNOB_SIZE / 2,
+    zIndex: 2,
+    ...SHADOWS.md,
+  },
+  knobGradient: {
+    flex: 1,
+    borderRadius: KNOB_SIZE / 2,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   versionLabel: {
     fontSize: 10,
