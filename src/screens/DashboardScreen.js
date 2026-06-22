@@ -17,6 +17,7 @@ import { useNavigation } from '../navigation/NavigationContext';
 import { MaterialIcons, FontAwesome5, Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Location from 'expo-location';
+import { cookieManager } from '../utils/cookieManager';
 
 // Dynamically import WebView for native platforms to prevent crash on web
 let WebView = null;
@@ -77,8 +78,99 @@ const AD_SLIDES = [
   },
 ];
 
+// Mock database of all level crossing gates with coordinates
+const ALL_GATES = [
+  {
+    id: 'lc-21',
+    name: 'Tambaram Crossing (LC-21)',
+    status: 'OPEN',
+    statusDesc: 'Open for road traffic',
+    timerText: 'Open',
+    trainName: 'No trains in proximity',
+    trainSpeed: '0 km/h',
+    trainDistance: 'N/A',
+    avgWait: '4m 30s',
+    dailyClosures: '18 times',
+    latitude: 12.9275,
+    longitude: 80.1215,
+    location: 'Tambaram Main Rd',
+    color: '#10B981', // COLORS.success
+  },
+  {
+    id: 'lc-22',
+    name: 'Chromepet Crossing (LC-22)',
+    status: 'CLOSED',
+    statusDesc: 'Closed for Beach Express passing',
+    timerText: '04:15',
+    trainName: 'Chennai Beach Express (#16102)',
+    trainSpeed: '42 km/h',
+    trainDistance: '1.2 km away',
+    avgWait: '5m 45s',
+    dailyClosures: '24 times',
+    latitude: 12.9150,
+    longitude: 80.1180,
+    location: 'MIT Subway Rd',
+    color: '#EF4444', // COLORS.accent
+  },
+  {
+    id: 'lc-23',
+    name: 'Pallavaram Crossing (LC-23)',
+    status: 'WARNING',
+    statusDesc: 'Closing in 2 minutes',
+    timerText: '02:10',
+    trainName: 'Chengalpattu Fast Local (#16892)',
+    trainSpeed: '35 km/h',
+    trainDistance: '0.6 km away',
+    avgWait: '6m 12s',
+    dailyClosures: '20 times',
+    latitude: 12.9430,
+    longitude: 80.1340,
+    location: 'Station Rd',
+    color: '#F59E0B', // COLORS.warning
+  },
+  {
+    id: 'lc-24',
+    name: 'Guindy Gate (LC-24)',
+    status: 'OPEN',
+    statusDesc: 'Open for road traffic',
+    timerText: 'Open',
+    trainName: 'No trains in proximity',
+    trainSpeed: '0 km/h',
+    trainDistance: 'N/A',
+    avgWait: '5m 00s',
+    dailyClosures: '22 times',
+    latitude: 12.9800,
+    longitude: 80.1800,
+    location: 'Guindy National Park Rd',
+    color: '#10B981', // COLORS.success
+  },
+];
+
+// Distance calculation using Haversine formula
+const getDistance = (lat1, lon1, lat2, lon2) => {
+  const R = 6371; // Earth's radius in km
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * Math.PI / 180) *
+      Math.cos(lat2 * Math.PI / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+};
+
+// Format distance value nicely
+const formatDistance = (dist) => {
+  if (dist < 1) {
+    return `${(dist * 1000).toFixed(0)} m away`;
+  }
+  return `${dist.toFixed(1)} km away`;
+};
+
 export default function DashboardScreen({ onNotificationPress }) {
-  const { isDarkMode } = useNavigation();
+  const { isDarkMode, navigate } = useNavigation();
 
   // Dynamic Theme Palette
   const theme = {
@@ -101,6 +193,37 @@ export default function DashboardScreen({ onNotificationPress }) {
   const [mapQuery, setMapQuery] = useState('Tambaram Station');
   const [searchVal, setSearchVal] = useState('');
   const [loadingLocation, setLoadingLocation] = useState(true);
+  const [defaultGateId, setDefaultGateId] = useState(null);
+
+  // Load default gate ID on mount
+  useEffect(() => {
+    const loadDefaultGate = async () => {
+      try {
+        const savedId = await cookieManager.getCookie('default_gate_id');
+        if (savedId) {
+          setDefaultGateId(savedId);
+        }
+      } catch (err) {
+        console.warn('Failed to load default gate: ', err);
+      }
+    };
+    loadDefaultGate();
+  }, []);
+
+  // Save default gate ID
+  const handleSetDefaultGate = async (gateId) => {
+    try {
+      await cookieManager.setCookie('default_gate_id', gateId, 365); // Store for 1 year
+      setDefaultGateId(gateId);
+    } catch (err) {
+      // If cookieManager itself or global fallback throws, fallback to setting state
+      setDefaultGateId(gateId);
+    }
+  };
+
+  const handleChooseGate = (gateId) => {
+    navigate('GATE_DETAILS', { gateId });
+  };
 
   // Recent Locations search inputs list
   const [recentLocations, setRecentLocations] = useState([
@@ -336,6 +459,14 @@ export default function DashboardScreen({ onNotificationPress }) {
     item.subtitle.toLowerCase().includes(searchVal.toLowerCase())
   );
 
+  // Compute nearby gates based on current coordinates, sorted by proximity
+  const nearbyGates = ALL_GATES.map((gate) => {
+    const dist = getDistance(coords.latitude, coords.longitude, gate.latitude, gate.longitude);
+    return { ...gate, distanceVal: dist };
+  })
+    .sort((a, b) => a.distanceVal - b.distanceVal)
+    .slice(0, 3); // Get top 3 closest crossings
+
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
@@ -537,6 +668,104 @@ export default function DashboardScreen({ onNotificationPress }) {
           </View>
 
         </View>
+
+        {/* NEARBY RAILWAY GATES SECTION */}
+        <View style={styles.nearbySectionHeader}>
+          <Text style={[styles.nearbySectionTitle, { color: theme.textPrimary }]}>Nearby Level Crossings</Text>
+          <Text style={[styles.nearbySectionSubtitle, { color: theme.textSecondary }]}>
+            Showing nearest gates from your detected/chosen location
+          </Text>
+        </View>
+
+        {nearbyGates.map((gate) => {
+          const isDefault = defaultGateId === gate.id;
+          return (
+            <View
+              key={gate.id}
+              style={[
+                styles.gateCard,
+                { backgroundColor: theme.card, borderColor: theme.border },
+                isDefault && [styles.defaultGateHighlight, { borderColor: '#7C3AED' }]
+              ]}
+            >
+              {/* Top part: Status Icon and info */}
+              <View style={styles.gateCardHeader}>
+                <View style={[styles.statusIndicatorCircle, { backgroundColor: gate.color }]} />
+                <View style={styles.gateInfoCol}>
+                  <View style={styles.gateNameRow}>
+                    <Text style={[styles.gateCardName, { color: theme.textPrimary }]} numberOfLines={1}>
+                      {gate.name}
+                    </Text>
+                    {isDefault && (
+                      <View style={styles.defaultBadge}>
+                        <Text style={styles.defaultBadgeText}>DEFAULT</Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text style={[styles.gateCardSub, { color: theme.textSecondary }]}>
+                    {gate.location} • {formatDistance(gate.distanceVal)}
+                  </Text>
+                </View>
+                
+                <View style={[styles.statusTextBadge, { backgroundColor: gate.status === 'OPEN' ? 'rgba(16, 185, 129, 0.1)' : gate.status === 'CLOSED' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(245, 158, 11, 0.1)' }]}>
+                  <Text style={[styles.statusText, { color: gate.color }]}>{gate.status}</Text>
+                </View>
+              </View>
+
+              {/* Middle part: Live train info / status times */}
+              <View style={[styles.gateDivider, { backgroundColor: theme.itemBorder }]} />
+              <View style={styles.gateStatsRow}>
+                <View style={styles.gateStatItem}>
+                  <MaterialIcons name="schedule" size={15} color={theme.textSecondary} />
+                  <Text style={[styles.gateStatVal, { color: gate.color }]}> {gate.waitingTime}</Text>
+                </View>
+                <View style={styles.gateStatItem}>
+                  <MaterialIcons name="train" size={15} color={theme.textSecondary} />
+                  <Text style={[styles.gateStatText, { color: theme.textPrimary }]} numberOfLines={1}>
+                    {' '}{gate.nextTrain}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Action Buttons Row */}
+              <View style={styles.actionsBtnContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.actionBtn,
+                    styles.setDefaultBtn,
+                    isDefault ? styles.activeDefaultBtn : { borderColor: theme.border }
+                  ]}
+                  onPress={() => handleSetDefaultGate(gate.id)}
+                  activeOpacity={0.7}
+                >
+                  <MaterialIcons
+                    name={isDefault ? 'check-circle' : 'star-border'}
+                    size={16}
+                    color={isDefault ? '#FFFFFF' : (isDarkMode ? '#94A3B8' : '#64748B')}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={[
+                    styles.actionBtnText,
+                    isDefault ? styles.activeDefaultBtnText : { color: isDarkMode ? '#FFFFFF' : '#475569' }
+                  ]}>
+                    {isDefault ? 'Default' : 'Set Default'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.actionBtn, styles.chooseGateBtn]}
+                  onPress={() => handleChooseGate(gate.id)}
+                  activeOpacity={0.7}
+                >
+                  <MaterialIcons name="explore" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
+                  <Text style={[styles.actionBtnText, styles.chooseGateBtnText]}>
+                    Choose This Gate
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          );
+        })}
 
       </ScrollView>
     </SafeAreaView>
@@ -846,5 +1075,140 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.4,
     shadowRadius: 3,
+  },
+
+  /* NEARBY GATES STYLING */
+  nearbySectionHeader: {
+    marginTop: 24,
+    marginBottom: 12,
+    paddingHorizontal: 4,
+  },
+  nearbySectionTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  nearbySectionSubtitle: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  gateCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+    marginBottom: 16,
+    ...SHADOWS.sm,
+  },
+  defaultGateHighlight: {
+    borderWidth: 1.5,
+    shadowColor: '#7C3AED',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  gateCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  statusIndicatorCircle: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginRight: 12,
+  },
+  gateInfoCol: {
+    flex: 1,
+    marginRight: 8,
+  },
+  gateNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  gateCardName: {
+    fontSize: 14.5,
+    fontWeight: 'bold',
+    maxWidth: '75%',
+  },
+  defaultBadge: {
+    backgroundColor: 'rgba(124, 58, 237, 0.15)',
+    borderRadius: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    marginLeft: 6,
+  },
+  defaultBadgeText: {
+    fontSize: 8.5,
+    fontWeight: 'bold',
+    color: '#7C3AED',
+  },
+  gateCardSub: {
+    fontSize: 11.5,
+    marginTop: 2,
+  },
+  statusTextBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 4,
+  },
+  statusText: {
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
+  gateDivider: {
+    height: 1,
+    marginVertical: 12,
+  },
+  gateStatsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  gateStatItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  gateStatVal: {
+    fontSize: 12,
+    fontWeight: 'bold',
+  },
+  gateStatText: {
+    fontSize: 12,
+  },
+  actionsBtnContainer: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    gap: 8,
+  },
+  actionBtn: {
+    flex: 1,
+    height: 36,
+    borderRadius: 8,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  actionBtnText: {
+    fontSize: 12,
+    fontWeight: 'bold',
+  },
+  setDefaultBtn: {
+    backgroundColor: 'transparent',
+  },
+  activeDefaultBtn: {
+    backgroundColor: '#7C3AED',
+    borderColor: '#7C3AED',
+  },
+  activeDefaultBtnText: {
+    color: '#FFFFFF',
+  },
+  chooseGateBtn: {
+    backgroundColor: '#0F766E',
+    borderColor: '#0F766E',
+  },
+  chooseGateBtnText: {
+    color: '#FFFFFF',
   },
 });
