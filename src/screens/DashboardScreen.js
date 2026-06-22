@@ -13,6 +13,7 @@ import {
   Platform,
 } from 'react-native';
 import { COLORS, TYPOGRAPHY, SHADOWS } from '../theme/theme';
+import { useNavigation } from '../navigation/NavigationContext';
 import { MaterialIcons, FontAwesome5, Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Location from 'expo-location';
@@ -76,7 +77,20 @@ const AD_SLIDES = [
   },
 ];
 
-export default function DashboardScreen() {
+export default function DashboardScreen({ onNotificationPress }) {
+  const { isDarkMode } = useNavigation();
+
+  // Dynamic Theme Palette
+  const theme = {
+    background: isDarkMode ? '#0B0F19' : '#F8FAFC',
+    card: isDarkMode ? '#161F30' : '#FFFFFF',
+    border: isDarkMode ? '#23304A' : '#E2E8F0',
+    textPrimary: isDarkMode ? '#FFFFFF' : '#0F172A',
+    textSecondary: isDarkMode ? '#94A3B8' : '#64748B',
+    textMuted: isDarkMode ? '#475569' : '#94A3B8',
+    itemBorder: isDarkMode ? 'rgba(255, 255, 255, 0.05)' : '#F1F5F9',
+  };
+
   const [activeAd, setActiveAd] = useState(0);
   const webViewRef = useRef(null);
 
@@ -124,6 +138,44 @@ export default function DashboardScreen() {
     return () => clearInterval(interval);
   }, []);
 
+  // Helper to dynamically reverse-geocode coordinates (supports Web via OSM Nominatim)
+  const updateAddressFromCoords = async (latitude, longitude) => {
+    try {
+      if (Platform.OS !== 'web') {
+        const response = await Location.reverseGeocodeAsync({ latitude, longitude });
+        if (response && response.length > 0) {
+          const current = response[0];
+          const name = current.name || '';
+          const street = current.street || '';
+          const district = current.district || current.city || '';
+          const finalAddr = `${name ? name + ', ' : ''}${street ? street + ', ' : ''}${district}`;
+          setAddress(finalAddr || 'Location detected');
+        } else {
+          setAddress('Location detected');
+        }
+      } else {
+        // Fetch from OSM Nominatim API for web geocoding to resolve coordinates to address
+        const response = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`
+        );
+        const data = await response.json();
+        if (data && data.address) {
+          const addr = data.address;
+          const road = addr.road || addr.suburb || addr.neighbourhood || '';
+          const city = addr.city || addr.town || addr.village || '';
+          const state = addr.state || '';
+          const finalAddr = [road, city, state].filter(Boolean).join(', ');
+          setAddress(finalAddr || data.display_name || 'Location detected');
+        } else {
+          setAddress('Balaji Nagar, Tambaram, Chennai (Web)');
+        }
+      }
+    } catch (error) {
+      console.warn('Reverse geocode failed:', error);
+      setAddress(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
+    }
+  };
+
   // Request Location permissions on mount
   useEffect(() => {
     const requestLocation = async () => {
@@ -140,24 +192,7 @@ export default function DashboardScreen() {
           
           setCoords({ latitude, longitude });
           setMapQuery('Your Current Location');
-
-          // Only reverse-geocode on mobile devices to prevent Expo SDK Web Geocoding warnings
-          if (Platform.OS !== 'web') {
-            const response = await Location.reverseGeocodeAsync({ latitude, longitude });
-            if (response && response.length > 0) {
-              const current = response[0];
-              const name = current.name || '';
-              const street = current.street || '';
-              const district = current.district || current.city || '';
-              const finalAddr = `${name ? name + ', ' : ''}${street ? street + ', ' : ''}${district}`;
-              setAddress(finalAddr || 'Location detected');
-            } else {
-              setAddress('Location detected');
-            }
-          } else {
-            // Web browser coordinates fallback representation
-            setAddress('Balaji Nagar, Tambaram, Chennai (Web)');
-          }
+          await updateAddressFromCoords(latitude, longitude);
         } else {
           // Fallback to coordinates from user screenshot
           setAddress('13, Roja Garden 2nd St, Balaji Nagar, Tamb... (Demo)');
@@ -199,6 +234,7 @@ export default function DashboardScreen() {
     setSearchVal(item.title);
     setCoords({ latitude: item.latitude, longitude: item.longitude });
     setMapQuery(item.title);
+    setAddress(item.subtitle || item.title);
   };
 
   // Toggle favorite status
@@ -214,8 +250,10 @@ export default function DashboardScreen() {
       try {
         setLoadingLocation(true);
         const loc = await Location.getCurrentPositionAsync({});
-        setCoords({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
+        const { latitude, longitude } = loc.coords;
+        setCoords({ latitude, longitude });
         setMapQuery('Your Current Location');
+        await updateAddressFromCoords(latitude, longitude);
       } catch (err) {
         console.warn('Failed to recenter:', err);
       } finally {
@@ -292,17 +330,23 @@ export default function DashboardScreen() {
     </html>
   `;
 
+  // Filter recent locations list based on search value
+  const filteredRecent = recentLocations.filter(item => 
+    item.title.toLowerCase().includes(searchVal.toLowerCase()) ||
+    item.subtitle.toLowerCase().includes(searchVal.toLowerCase())
+  );
+
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
         
         {/* Header Section (Welcome with Username + Alert on Right) */}
         <View style={styles.headerRow}>
           <View style={styles.welcomeInfo}>
             <Text style={styles.welcomeText}>Welcome,</Text>
-            <Text style={styles.usernameText}>Rahul Sharma!</Text>
+            <Text style={[styles.usernameText, { color: theme.textPrimary }]}>Rahul Sharma!</Text>
             
-            <View style={styles.brandRow}>
+            <View style={[styles.brandRow, { backgroundColor: theme.card, borderColor: theme.border }]}>
               <View style={styles.logoWrapper}>
                 <Image
                   source={require('../../assets/logo.jpg')}
@@ -314,28 +358,39 @@ export default function DashboardScreen() {
             </View>
           </View>
 
-          <TouchableOpacity style={styles.notificationBtn} activeOpacity={0.7}>
-            <MaterialIcons name="notifications-none" size={26} color="#1E293B" />
+          <TouchableOpacity 
+            style={[styles.notificationBtn, { backgroundColor: theme.card, borderColor: theme.border }]} 
+            activeOpacity={0.7}
+            onPress={onNotificationPress}
+          >
+            <MaterialIcons name="notifications-none" size={26} color={isDarkMode ? '#FFFFFF' : '#1E293B'} />
             <View style={styles.notificationBadge} />
           </TouchableOpacity>
         </View>
-
-        {/* Carousel slide banners */}
-        <View style={styles.carouselContainer}>
-          <LinearGradient
-            colors={AD_SLIDES[activeAd].colors}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.adCard}
-          >
-            <View style={styles.adContent}>
-              <View style={styles.adTextSide}>
-                <Text style={styles.adTitle}>{AD_SLIDES[activeAd].title}</Text>
-                <Text style={styles.adDesc}>{AD_SLIDES[activeAd].desc}</Text>
-                <TouchableOpacity style={styles.adActionBtn}>
-                  <Text style={styles.adActionBtnText}>{AD_SLIDES[activeAd].actionText}</Text>
-                </TouchableOpacity>
-              </View>
+ 
+         {/* Carousel slide banners */}
+         <View style={styles.carouselContainer}>
+           <LinearGradient
+             colors={AD_SLIDES[activeAd].colors}
+             start={{ x: 0, y: 0 }}
+             end={{ x: 1, y: 1 }}
+             style={styles.adCard}
+           >
+             <View style={styles.adContent}>
+               <View style={styles.adTextSide}>
+                 <Text style={styles.adTitle}>{AD_SLIDES[activeAd].title}</Text>
+                 <Text style={styles.adDesc}>{AD_SLIDES[activeAd].desc}</Text>
+                 <TouchableOpacity 
+                   style={styles.adActionBtn}
+                   onPress={() => {
+                     if (AD_SLIDES[activeAd].actionText === 'Check Alerts') {
+                       onNotificationPress?.();
+                     }
+                   }}
+                 >
+                   <Text style={styles.adActionBtnText}>{AD_SLIDES[activeAd].actionText}</Text>
+                 </TouchableOpacity>
+               </View>
               <View style={styles.adIconSide}>
                 <MaterialIcons name={AD_SLIDES[activeAd].icon} size={48} color="rgba(255,255,255,0.75)" />
               </View>
@@ -356,7 +411,7 @@ export default function DashboardScreen() {
         </View>
 
         {/* MAP & LOCATION MODULE CARD (Replacing spacePlaceholder) */}
-        <View style={styles.mapCardFrame}>
+        <View style={[styles.mapCardFrame, { backgroundColor: theme.card, borderColor: theme.border }]}>
           
           {/* 1. Interactive map Webview container */}
           <View style={styles.mapViewContainer}>
@@ -385,30 +440,30 @@ export default function DashboardScreen() {
           </View>
 
           {/* 2. FLOATING ADDRESS BAR indicator (Top of map overlay) */}
-          <View style={styles.floatingAddressBar}>
+          <View style={[styles.floatingAddressBar, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <View style={styles.greenCircleDot} />
-            <Text style={styles.addressText} numberOfLines={1} ellipsizeMode="tail">
+            <Text style={[styles.addressText, { color: theme.textPrimary }]} numberOfLines={1} ellipsizeMode="tail">
               {loadingLocation ? 'Detecting current coordinates...' : address}
             </Text>
             {loadingLocation ? (
               <ActivityIndicator size="small" color="#64748B" style={{ marginLeft: 6 }} />
             ) : (
               <TouchableOpacity onPress={handleRecenter} style={styles.gpsButton}>
-                <MaterialIcons name="my-location" size={18} color="#64748B" />
+                <MaterialIcons name="my-location" size={18} color={isDarkMode ? '#FFFFFF' : '#64748B'} />
               </TouchableOpacity>
             )}
           </View>
 
           {/* 3. SEARCH BOTTOM SHEET (Absolute positioned overlay at the bottom) */}
-          <View style={styles.bottomSheetCard}>
+          <View style={[styles.bottomSheetCard, { backgroundColor: theme.card, borderTopColor: theme.border }]}>
             {/* Top Sheet handle bar line */}
-            <View style={styles.sheetHandleLine} />
+            <View style={[styles.sheetHandleLine, { backgroundColor: theme.border }]} />
 
             {/* Search Input Box */}
-            <View style={styles.searchInputBox}>
+            <View style={[styles.searchInputBox, { backgroundColor: theme.background, borderColor: theme.border }]}>
               <MaterialIcons name="search" size={20} color="#64748B" style={styles.searchIcon} />
               <TextInput
-                style={styles.searchInput}
+                style={[styles.searchInput, { color: theme.textPrimary }]}
                 placeholder="Search railway gates, crossings or locations..."
                 placeholderTextColor="#64748B"
                 value={searchVal}
@@ -416,26 +471,50 @@ export default function DashboardScreen() {
               />
             </View>
 
-            {/* Recent list items */}
+            {/* Recent/Suggested list items */}
             <View style={styles.recentListContainer}>
-              {recentLocations.map((item, idx) => (
+              {/* Option to pick dynamic current location */}
+              {locationPermission === 'granted' && (
+                <View style={[styles.recentItemRow, { borderBottomColor: theme.itemBorder }]}>
+                  <TouchableOpacity 
+                    style={styles.recentItemTouchable}
+                    onPress={() => {
+                      setSearchVal('Current Location');
+                      handleRecenter();
+                    }}
+                  >
+                    <MaterialIcons name="my-location" size={20} color="#10B981" />
+                    <View style={styles.recentTextCol}>
+                      <Text style={[styles.recentTitle, { color: '#10B981' }]} numberOfLines={1}>
+                        Use Current Location
+                      </Text>
+                      <Text style={[styles.recentSubtitle, { color: theme.textSecondary }]} numberOfLines={1}>
+                        {address}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {filteredRecent.map((item, idx) => (
                 <View 
                   key={item.id} 
                   style={[
                     styles.recentItemRow,
-                    idx === recentLocations.length - 1 && { borderBottomWidth: 0 }
+                    { borderBottomColor: theme.itemBorder },
+                    idx === filteredRecent.length - 1 && { borderBottomWidth: 0 }
                   ]}
                 >
                   <TouchableOpacity 
                     style={styles.recentItemTouchable}
                     onPress={() => handleLocationSelect(item)}
                   >
-                    <MaterialIcons name="history" size={20} color="#64748B" />
+                    <MaterialIcons name="history" size={20} color={isDarkMode ? '#94A3B8' : '#64748B'} />
                     <View style={styles.recentTextCol}>
-                      <Text style={styles.recentTitle} numberOfLines={1}>
+                      <Text style={[styles.recentTitle, { color: theme.textPrimary }]} numberOfLines={1}>
                         {item.title}
                       </Text>
-                      <Text style={styles.recentSubtitle} numberOfLines={1}>
+                      <Text style={[styles.recentSubtitle, { color: theme.textSecondary }]} numberOfLines={1}>
                         {item.subtitle}
                       </Text>
                     </View>

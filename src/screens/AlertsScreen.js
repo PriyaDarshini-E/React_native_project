@@ -9,6 +9,7 @@ import {
   Switch,
 } from 'react-native';
 import { COLORS, TYPOGRAPHY, SHADOWS } from '../theme/theme';
+import { useNavigation } from '../navigation/NavigationContext';
 import { MaterialIcons, FontAwesome5 } from '@expo/vector-icons';
 
 const ALERTS_HISTORY = [
@@ -51,20 +52,39 @@ const ALERTS_HISTORY = [
 ];
 
 export default function AlertsScreen() {
+  const { isDarkMode } = useNavigation();
+
+  // Dynamic Theme Palette
+  const theme = {
+    background: isDarkMode ? '#0B0F19' : '#F8FAFC',
+    card: isDarkMode ? '#161F30' : '#FFFFFF',
+    border: isDarkMode ? '#23304A' : '#E2E8F0',
+    textPrimary: isDarkMode ? '#FFFFFF' : '#0F172A',
+    textSecondary: isDarkMode ? '#94A3B8' : '#64748B',
+    textMuted: isDarkMode ? '#475569' : '#94A3B8',
+    itemBorder: isDarkMode ? 'rgba(255, 255, 255, 0.05)' : '#F1F5F9',
+  };
+
   const [smartAlerts, setSmartAlerts] = useState(true);
   const [voiceAlerts, setVoiceAlerts] = useState(false);
   const [nearbyGatesOnly, setNearbyGatesOnly] = useState(true);
+  const [alerts, setAlerts] = useState(ALERTS_HISTORY);
+
+  // Clear all logs
+  const handleClearAll = () => {
+    setAlerts([]);
+  };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
         {/* Smart Configuration */}
-        <Text style={styles.sectionTitle}>Alert Configuration</Text>
-        <View style={styles.card}>
-          <View style={styles.settingRow}>
+        <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>Alert Configuration</Text>
+        <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <View style={[styles.settingRow, { borderBottomColor: theme.itemBorder }]}>
             <View style={styles.settingTextContainer}>
-              <Text style={styles.settingLabel}>Proximity Notifications</Text>
-              <Text style={styles.settingDesc}>Notify me 5 mins before a gate on my route closes</Text>
+              <Text style={[styles.settingLabel, { color: theme.textPrimary }]}>Proximity Notifications</Text>
+              <Text style={[styles.settingDesc, { color: theme.textSecondary }]}>Notify me 5 mins before a gate on my route closes</Text>
             </View>
             <Switch
               value={smartAlerts}
@@ -74,10 +94,10 @@ export default function AlertsScreen() {
             />
           </View>
 
-          <View style={styles.settingRow}>
+          <View style={[styles.settingRow, { borderBottomColor: theme.itemBorder }]}>
             <View style={styles.settingTextContainer}>
-              <Text style={styles.settingLabel}>Voice Navigation Alerts</Text>
-              <Text style={styles.settingDesc}>Announce gate statuses over voice while driving</Text>
+              <Text style={[styles.settingLabel, { color: theme.textPrimary }]}>Voice Navigation Alerts</Text>
+              <Text style={[styles.settingDesc, { color: theme.textSecondary }]}>Announce gate statuses over voice while driving</Text>
             </View>
             <Switch
               value={voiceAlerts}
@@ -89,8 +109,8 @@ export default function AlertsScreen() {
 
           <View style={[styles.settingRow, { borderBottomWidth: 0 }]}>
             <View style={styles.settingTextContainer}>
-              <Text style={styles.settingLabel}>Nearby Gates Only</Text>
-              <Text style={styles.settingDesc}>Only send alerts for gates within 5 km of my current location</Text>
+              <Text style={[styles.settingLabel, { color: theme.textPrimary }]}>Nearby Gates Only</Text>
+              <Text style={[styles.settingDesc, { color: theme.textSecondary }]}>Only send alerts for gates within 5 km of my current location</Text>
             </View>
             <Switch
               value={nearbyGatesOnly}
@@ -103,27 +123,35 @@ export default function AlertsScreen() {
 
         {/* Dynamic Alerts Logs */}
         <View style={styles.logHeader}>
-          <Text style={styles.sectionTitle}>Recent Updates & Logs</Text>
-          <TouchableOpacity>
+          <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>Recent Updates & Logs</Text>
+          <TouchableOpacity onPress={handleClearAll}>
             <Text style={styles.clearText}>Clear All</Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.logsContainer}>
-          {ALERTS_HISTORY.map((item) => (
-            <View key={item.id} style={styles.logCard}>
-              <View style={[styles.iconBox, { backgroundColor: item.color + '15' }]}>
-                <MaterialIcons name={item.icon} size={20} color={item.color} />
-              </View>
-              <View style={styles.logTextContainer}>
-                <View style={styles.logTopRow}>
-                  <Text style={styles.logGate}>{item.gate}</Text>
-                  <Text style={styles.logTime}>{item.time}</Text>
-                </View>
-                <Text style={styles.logMsg}>{item.message}</Text>
-              </View>
+          {alerts.length === 0 ? (
+            <View style={[styles.emptyContainer, { backgroundColor: theme.card, borderColor: theme.border }]}>
+              <MaterialIcons name="notifications-none" size={48} color={theme.textSecondary} style={{ marginBottom: 12 }} />
+              <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>No Alerts</Text>
+              <Text style={[styles.emptySubtitle, { color: theme.textSecondary }]}>There are no recent updates or logs to show.</Text>
             </View>
-          ))}
+          ) : (
+            alerts.map((item) => (
+              <View key={item.id} style={[styles.logCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                <View style={[styles.iconBox, { backgroundColor: item.color + '15' }]}>
+                  <MaterialIcons name={item.icon} size={20} color={item.color} />
+                </View>
+                <View style={styles.logTextContainer}>
+                  <View style={styles.logTopRow}>
+                    <Text style={[styles.logGate, { color: theme.textPrimary }]}>{item.gate}</Text>
+                    <Text style={[styles.logTime, { color: theme.textMuted }]}>{item.time}</Text>
+                  </View>
+                  <Text style={[styles.logMsg, { color: theme.textSecondary }]}>{item.message}</Text>
+                </View>
+              </View>
+            ))
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -232,5 +260,23 @@ const styles = StyleSheet.create({
   logMsg: {
     fontSize: 13,
     color: '#64748B',
+  },
+  emptyContainer: {
+    padding: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    marginTop: 10,
+    ...SHADOWS.sm,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    marginBottom: 6,
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    textAlign: 'center',
   },
 });

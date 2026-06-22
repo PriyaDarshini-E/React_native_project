@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, View, Text, TouchableOpacity, SafeAreaView, StatusBar, Dimensions } from 'react-native';
 import { COLORS, TYPOGRAPHY, SHADOWS } from '../theme/theme';
+import { useNavigation } from '../navigation/NavigationContext';
 import DashboardScreen from './DashboardScreen';
 import SearchScreen from './SearchScreen'; // Serving as Live Track / Search
 import AlertsScreen from './AlertsScreen'; // Serving as History / Notification logs
@@ -11,12 +12,25 @@ import { MaterialIcons, FontAwesome5 } from '@expo/vector-icons';
 const { width } = Dimensions.get('window');
 
 export default function MainTabScreen() {
+  const { isDarkMode } = useNavigation();
+
+  // Dynamic Theme Palette
+  const theme = {
+    background: isDarkMode ? '#0B0F19' : '#F8FAFC',
+    card: isDarkMode ? '#161F30' : '#FFFFFF',
+    border: isDarkMode ? '#23304A' : '#E2E8F0',
+    textPrimary: isDarkMode ? '#FFFFFF' : '#0F172A',
+    textSecondary: isDarkMode ? '#94A3B8' : '#64748B',
+    textMuted: isDarkMode ? '#475569' : '#94A3B8',
+    itemBorder: isDarkMode ? 'rgba(255, 255, 255, 0.05)' : '#F1F5F9',
+  };
+
   const [activeTab, setActiveTab] = useState('HOME');
 
   const renderActiveScreen = () => {
     switch (activeTab) {
       case 'HOME':
-        return <DashboardScreen />;
+        return <DashboardScreen onNotificationPress={() => setActiveTab('HISTORY')} />;
       case 'TRACK':
         return <SearchScreen />; // Search screen handles Live Route crossings tracking
       case 'HISTORY':
@@ -31,8 +45,11 @@ export default function MainTabScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F8FAFC" />
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+      <StatusBar 
+        barStyle={isDarkMode ? 'light-content' : 'dark-content'} 
+        backgroundColor={theme.background} 
+      />
 
       {/* Main Screen Content Area */}
       <View style={styles.content}>{renderActiveScreen()}</View>
@@ -40,7 +57,7 @@ export default function MainTabScreen() {
       {/* Step 4: Arched Custom Bottom Tab Bar Footer (Matching the reference picture layout) */}
       <View style={styles.tabBarWrapper}>
         {/* The arched tab bar container */}
-        <View style={styles.tabBar}>
+        <View style={[styles.tabBar, { backgroundColor: theme.card, borderTopColor: theme.border }]}>
           
           {/* Tab 1: Home */}
           <TouchableOpacity
@@ -51,9 +68,9 @@ export default function MainTabScreen() {
             <MaterialIcons
               name="home"
               size={26}
-              color={activeTab === 'HOME' ? '#7C3AED' : '#94A3B8'} // Active purple, inactive slate-gray
+              color={activeTab === 'HOME' ? '#7C3AED' : theme.textSecondary} // Active purple, inactive slate-gray
             />
-            <Text style={[styles.tabLabel, activeTab === 'HOME' && styles.activeTabLabel]}>
+            <Text style={[styles.tabLabel, { color: theme.textSecondary }, activeTab === 'HOME' && styles.activeTabLabel]}>
               Home
             </Text>
           </TouchableOpacity>
@@ -67,9 +84,9 @@ export default function MainTabScreen() {
             <MaterialIcons
               name="directions-transit"
               size={24}
-              color={activeTab === 'TRACK' ? '#7C3AED' : '#94A3B8'}
+              color={activeTab === 'TRACK' ? '#7C3AED' : theme.textSecondary}
             />
-            <Text style={[styles.tabLabel, activeTab === 'TRACK' && styles.activeTabLabel]}>
+            <Text style={[styles.tabLabel, { color: theme.textSecondary }, activeTab === 'TRACK' && styles.activeTabLabel]}>
               Live Track
             </Text>
           </TouchableOpacity>
@@ -86,9 +103,9 @@ export default function MainTabScreen() {
             <MaterialIcons
               name="history"
               size={26}
-              color={activeTab === 'HISTORY' ? '#7C3AED' : '#94A3B8'}
+              color={activeTab === 'HISTORY' ? '#7C3AED' : theme.textSecondary}
             />
-            <Text style={[styles.tabLabel, activeTab === 'HISTORY' && styles.activeTabLabel]}>
+            <Text style={[styles.tabLabel, { color: theme.textSecondary }, activeTab === 'HISTORY' && styles.activeTabLabel]}>
               History
             </Text>
           </TouchableOpacity>
@@ -102,9 +119,9 @@ export default function MainTabScreen() {
             <MaterialIcons
               name="person"
               size={26}
-              color={activeTab === 'PROFILE' ? '#7C3AED' : '#94A3B8'}
+              color={activeTab === 'PROFILE' ? '#7C3AED' : theme.textSecondary}
             />
-            <Text style={[styles.tabLabel, activeTab === 'PROFILE' && styles.activeTabLabel]}>
+            <Text style={[styles.tabLabel, { color: theme.textSecondary }, activeTab === 'PROFILE' && styles.activeTabLabel]}>
               Profile
             </Text>
           </TouchableOpacity>
@@ -112,12 +129,13 @@ export default function MainTabScreen() {
 
         {/* Step 4: Raised Circular Center Floating Button (Settings in heart place) */}
         <TouchableOpacity
-          style={styles.floatingCenterBtn}
+          style={[styles.floatingCenterBtn, { backgroundColor: theme.card, borderColor: theme.border }]}
           onPress={() => setActiveTab('SETTINGS')}
           activeOpacity={0.9}
         >
           <View style={[
             styles.floatingBtnInner,
+            { backgroundColor: theme.background },
             activeTab === 'SETTINGS' && styles.floatingBtnInnerActive
           ]}>
             <MaterialIcons
